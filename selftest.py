@@ -143,6 +143,49 @@ def check_obs_transform():
     print("трансформация OBS: ок")
 
 
+def check_pick_display():
+    """Два захвата одного монитора: берём верхний (видимый). Размер источника устарел после смены разрешения
+    Windows — курсор всё равно на своём месте и своего размера."""
+    from types import SimpleNamespace as NS
+    from unittest import mock
+
+    import smooth_cursor as sc
+    mon = {"device": "DISPLAY1", "id": "M1", "left": 0, "top": 0, "work": [0, 0, 2560, 1400], "width": 2560,
+           "height": 1440, "dpi": 96, "virtual": False}
+    base = {"alignment": 5, "boundsAlignment": 0, "boundsType": "OBS_BOUNDS_NONE", "boundsWidth": 0, "boundsHeight": 0,
+            "cropLeft": 0, "cropTop": 0, "cropRight": 0, "cropBottom": 0, "positionX": 0, "positionY": 0,
+            "rotation": 0, "scaleX": 1, "scaleY": 1, "sourceWidth": 2560, "sourceHeight": 1440}
+    stale = {**base, "scaleX": 2 / 3, "scaleY": 2 / 3, "sourceWidth": 3840, "sourceHeight": 2160}  # снят ещё в 4K
+    fresh = {**base, "boundsType": "OBS_BOUNDS_STRETCH", "boundsWidth": 2560, "boundsHeight": 1440}
+    item = lambda name, tf: {"sourceName": name, "inputKind": "monitor_capture", "sceneItemEnabled": True,
+                             "sceneItemTransform": tf}
+
+    class Req:
+        def __init__(self, items):
+            self.items = items
+        get_current_program_scene = lambda self: NS(scene_name="S")
+        get_scene_item_list = lambda self, scene: NS(scene_items=self.items)
+        get_input_settings = lambda self, name: NS(input_settings={"monitor_id": "M1", "capture_cursor": False})
+        get_video_settings = lambda self: NS(base_width=2560, base_height=1440, fps_numerator=30, fps_denominator=1)
+        get_profile_list = lambda self: NS(current_profile_name="P")
+        get_input_default_settings = lambda self, kind: NS(default_input_settings={})
+
+    cases = [  # (элементы снизу вверх, чей захват выбран)
+        ([item("Display Capture", stale), item("Smooth Cursor · Display", fresh)], "Smooth Cursor · Display"),
+        ([item("Display Capture", stale)], "Display Capture"),  # один, но размер устарел
+    ]
+    for items, want in cases:
+        o = sc.Obs.__new__(sc.Obs)
+        o.req = Req(items)
+        with mock.patch.object(wc, "list_monitors", lambda: [dict(mon)]):
+            d = o.pick_display({"disable_capture_cursor": True}, "auto")
+        a, b, c, dd, e, f = d["map"]["m"]
+        assert d["source"] == want, d["source"]
+        assert np.allclose([a * 1280 + c, e * 720 + f], [1280, 720], atol=0.01), d["map"]  # центр экрана — центр холста
+        assert abs(d["zoom"] - 1) < 1e-3 and np.allclose(d["map"]["crop"], [0, 0, 2560, 1440]), d
+    print("выбор захвата в сцене OBS: ок")
+
+
 def check_render():
     """Синтетическое 5K-видео с аудио → рендер обоими кодеками → проверка ffprobe и пикселей."""
     cfg = settings.load()
@@ -1062,6 +1105,7 @@ if __name__ == "__main__":
     check_click_animation()
     check_morph()
     check_obs_transform()
+    check_pick_display()
     check_ae()
     check_blank_retry()
     check_render()

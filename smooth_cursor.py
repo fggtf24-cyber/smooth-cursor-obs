@@ -196,7 +196,16 @@ class Obs:
             m, tr, d["source"] = monitors[d["id"]]
             wc.adjust_display(d, tr)
             d["method"] = settings[d["source"]].get("method", 0)
-            crop = [tr["cropLeft"], tr["cropTop"], tr["sourceWidth"] - tr["cropRight"], tr["sourceHeight"] - tr["cropBottom"]]
+            sw, sh = tr["sourceWidth"], tr["sourceHeight"]
+            crop = [tr["cropLeft"], tr["cropTop"], sw - tr["cropRight"], sh - tr["cropBottom"]]
+            if sw and sh and (sw, sh) != (d["width"], d["height"]):
+                # OBS не обновил размер источника после смены разрешения Windows: кадр всё равно весь экран, так что
+                # пиксель дисплея → пиксель источника — растяжение, а кроп переводим обратно в пиксели дисплея
+                kx, ky = sw / d["width"], sh / d["height"]
+                m = m @ np.diag([kx, ky, 1.0])
+                crop = [crop[0] / kx, crop[1] / ky, crop[2] / kx, crop[3] / ky]
+                log.warning(t("Источник «%s» отдаёт %dx%d, а экран %dx%d — пересчитал; лучше перезапустить OBS"),
+                            d["source"], sw, sh, d["width"], d["height"])
         else:
             m = np.diag([canvas[0] / d["width"], canvas[1] / d["height"], 1.0])
             crop = [0, 0, d["width"], d["height"]]
@@ -212,9 +221,10 @@ class Obs:
         return d
 
     def _capture_inputs(self, scene, group=False, enabled=True, m=np.eye(3)):
-        """(имя, тип, включён, матрица «пиксель источника → холст», трансформация) для захватов сцены и вложенных."""
+        """(имя, тип, включён, матрица «пиксель источника → холст», трансформация) для захватов сцены и вложенных,
+        сверху вниз."""
         items = (self.req.get_group_scene_item_list if group else self.req.get_scene_item_list)(scene).scene_items
-        for it in items:
+        for it in reversed(items):  # OBS отдаёт снизу вверх; сначала верхние — у дублей захвата побеждает видимый
             on = enabled and it["sceneItemEnabled"]
             mi = m @ item_matrix(it["sceneItemTransform"])
             if it.get("isGroup"):
